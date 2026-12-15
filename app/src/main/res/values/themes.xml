@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Hpp" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#8A4B14</item>
+        <item name="android:windowBackground">#FFFBF6</item>
+    </style>
+    <color name="ic_bg">#8A4B14</color>
+</resources>

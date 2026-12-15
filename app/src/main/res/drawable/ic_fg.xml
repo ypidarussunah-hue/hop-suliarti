@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- umbi bawang -->
+    <path android:fillColor="#E7B95A"
+        android:pathData="M54,30 C50,40 36,46 36,61 C36,72 44,79 54,79 C64,79 72,72 72,61 C72,46 58,40 54,30 Z" />
+    <path android:strokeColor="#8A4B14" android:strokeWidth="2" android:fillColor="#00000000"
+        android:pathData="M54,36 C52,46 46,52 46,62 C46,70 50,76 54,78 M54,36 C56,46 62,52 62,62 C62,70 58,76 54,78" />
+    <!-- tunas -->
+    <path android:strokeColor="#6B8E23" android:strokeWidth="3" android:fillColor="#00000000"
+        android:strokeLineCap="round" android:pathData="M54,31 L52,24 M54,31 L57,25" />
+</vector>
