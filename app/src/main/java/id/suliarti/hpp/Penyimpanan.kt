@@ -4,94 +4,61 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class BatchTersimpan(val id: Long, val tanggal: Long, val catatan: String, val input: InputBatch)
+/** Ringkasan batch yang dibekukan saat disimpan (tidak ikut berubah kalau harga diubah). */
+data class CatatanBatch(
+    val id: Long,
+    val catatan: String,
+    val kgKupas: Double,
+    val hasilKg: Double,
+    val totalBiaya: Double,
+    val hppPerKg: Double,
+)
 
 /** Data disimpan di HP (offline), tidak dikirim ke mana pun. */
 class Penyimpanan(context: Context) {
     private val sp = context.getSharedPreferences("hpp_suliarti", Context.MODE_PRIVATE)
 
-    fun muatBatch(): List<BatchTersimpan> {
-        val mentah = sp.getString(KUNCI_BATCH, "[]") ?: "[]"
+    fun muatResepTeks(): Map<String, String>? {
+        val s = sp.getString(KUNCI_RESEP, null) ?: return null
+        return try {
+            val o = JSONObject(s)
+            o.keys().asSequence().associateWith { o.optString(it) }
+        } catch (e: Exception) { null }
+    }
+
+    fun simpanResepTeks(data: Map<String, String>) {
+        sp.edit().putString(KUNCI_RESEP, JSONObject(data).toString()).apply()
+    }
+
+    fun muatRiwayat(): List<CatatanBatch> {
+        val mentah = sp.getString(KUNCI_RIWAYAT, "[]") ?: "[]"
         return try {
             val arr = JSONArray(mentah)
-            (0 until arr.length()).map { keBatch(arr.getJSONObject(it)) }
+            (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                CatatanBatch(o.getLong("id"), o.optString("catatan"), o.optDouble("kg", 0.0),
+                    o.optDouble("hasil", 0.0), o.optDouble("biaya", 0.0), o.optDouble("hpp", 0.0))
+            }
         } catch (e: Exception) {
-            // Jangan sampai riwayat hilang: simpan salinan data rusak dulu.
-            sp.edit().putString(KUNCI_BATCH + "_rusak_" + System.currentTimeMillis(), mentah).apply()
+            sp.edit().putString(KUNCI_RIWAYAT + "_rusak_" + System.currentTimeMillis(), mentah).apply()
             emptyList()
         }
     }
 
-    fun simpanBatch(list: List<BatchTersimpan>) {
+    fun simpanRiwayat(list: List<CatatanBatch>) {
         val arr = JSONArray()
-        list.forEach { arr.put(keJson(it)) }
-        sp.edit().putString(KUNCI_BATCH, arr.toString()).apply()
+        list.forEach {
+            arr.put(JSONObject().put("id", it.id).put("catatan", it.catatan).put("kg", it.kgKupas)
+                .put("hasil", it.hasilKg).put("biaya", it.totalBiaya).put("hpp", it.hppPerKg))
+        }
+        sp.edit().putString(KUNCI_RIWAYAT, arr.toString()).apply()
     }
 
-    fun muatTarif() = TarifShopee(
-        adminPersen = baca("tarif_admin"),
-        layananPersen = baca("tarif_layanan"),
-        biayaPerPesanan = baca("tarif_per_pesanan"),
-    )
+    fun muatKg(): String = sp.getString("kg_terakhir", "10") ?: "10"
+    fun simpanKg(kg: String) = sp.edit().putString("kg_terakhir", kg).apply()
 
-    fun simpanTarif(t: TarifShopee) {
-        sp.edit()
-            .putString("tarif_admin", t.adminPersen.toString())
-            .putString("tarif_layanan", t.layananPersen.toString())
-            .putString("tarif_per_pesanan", t.biayaPerPesanan.toString())
-            .apply()
+    companion object {
+        private const val KUNCI_RESEP = "resep_v2"
+        private const val KUNCI_RIWAYAT = "riwayat_v2"
     }
-
-    private fun baca(k: String) = sp.getString(k, "0")?.toDoubleOrNull() ?: 0.0
-
-    private fun keJson(b: BatchTersimpan): JSONObject {
-        val i = b.input
-        return JSONObject()
-            .put("id", b.id).put("tanggal", b.tanggal).put("catatan", b.catatan)
-            .put("mentahKg", i.beratMentahKg).put("matangGram", i.beratMatangGram)
-            .put("gas", i.biayaGas).put("listrik", i.biayaListrik).put("tenaga", i.biayaTenaga)
-            .put("admin", i.tarif.adminPersen).put("layanan", i.tarif.layananPersen)
-            .put("perPesanan", i.tarif.biayaPerPesanan)
-            .put("bahan", JSONArray().apply {
-                i.bahan.forEach {
-                    put(JSONObject().put("nama", it.nama).put("jumlah", it.jumlah)
-                        .put("satuan", it.satuan).put("harga", it.hargaSatuan))
-                }
-            })
-            .put("kemasan", JSONArray().apply {
-                i.kemasan.forEach {
-                    put(JSONObject().put("nama", it.nama).put("gram", it.gram).put("biaya", it.biayaKemasan)
-                        .put("shopee", it.hargaShopee).put("offline", it.hargaOffline))
-                }
-            })
-    }
-
-    private fun keBatch(o: JSONObject): BatchTersimpan {
-        val bahan = o.optJSONArray("bahan") ?: JSONArray()
-        val kemasan = o.optJSONArray("kemasan") ?: JSONArray()
-        return BatchTersimpan(
-            id = o.getLong("id"),
-            tanggal = o.optLong("tanggal", o.getLong("id")),
-            catatan = o.optString("catatan", ""),
-            input = InputBatch(
-                bahan = (0 until bahan.length()).map {
-                    val x = bahan.getJSONObject(it)
-                    Bahan(x.optString("nama"), x.optDouble("jumlah", 0.0), x.optString("satuan"), x.optDouble("harga", 0.0))
-                },
-                beratMentahKg = o.optDouble("mentahKg", 0.0),
-                beratMatangGram = o.optDouble("matangGram", 0.0),
-                biayaGas = o.optDouble("gas", 0.0),
-                biayaListrik = o.optDouble("listrik", 0.0),
-                biayaTenaga = o.optDouble("tenaga", 0.0),
-                kemasan = (0 until kemasan.length()).map {
-                    val x = kemasan.getJSONObject(it)
-                    Kemasan(x.optString("nama"), x.optDouble("gram", 0.0), x.optDouble("biaya", 0.0),
-                        x.optDouble("shopee", 0.0), x.optDouble("offline", 0.0))
-                },
-                tarif = TarifShopee(o.optDouble("admin", 0.0), o.optDouble("layanan", 0.0), o.optDouble("perPesanan", 0.0)),
-            ),
-        )
-    }
-
-    companion object { private const val KUNCI_BATCH = "batch" }
 }

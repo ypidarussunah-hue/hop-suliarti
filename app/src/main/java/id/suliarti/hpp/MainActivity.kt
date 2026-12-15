@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -60,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -100,6 +103,8 @@ private fun fmtTanggal(ms: Long): String =
 
 private fun toast(ctx: Context, pesan: String) = Toast.makeText(ctx, pesan, Toast.LENGTH_SHORT).show()
 
+private fun angka(d: Double) = Angka.desimal(d)
+
 // ---------- Kerangka ----------
 private data class Tab(val judul: String, val ikon: ImageVector)
 
@@ -109,8 +114,8 @@ fun AplikasiHpp(vm: HppViewModel = viewModel()) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val daftarTab = listOf(
         Tab("Hitung", Icons.Default.Home),
+        Tab("Variabel", Icons.Default.Settings),
         Tab("Riwayat", Icons.Default.DateRange),
-        Tab("Pengaturan", Icons.Default.Settings),
     )
     Scaffold(
         topBar = {
@@ -138,8 +143,8 @@ fun AplikasiHpp(vm: HppViewModel = viewModel()) {
         Box(Modifier.padding(pad)) {
             when (tab) {
                 0 -> LayarHitung(vm)
-                1 -> LayarRiwayat(vm) { tab = 0 }
-                else -> LayarPengaturan(vm)
+                1 -> LayarVariabel(vm)
+                else -> LayarRiwayat(vm)
             }
         }
     }
@@ -160,6 +165,7 @@ private fun Bagian(judul: String, isi: @Composable ColumnScope.() -> Unit) {
 private fun KolomAngka(
     label: String, nilai: String, ubah: (String) -> Unit,
     modifier: Modifier = Modifier.fillMaxWidth(), akhiran: String? = null,
+    gaya: TextStyle? = null,
 ) {
     OutlinedTextField(
         value = nilai,
@@ -168,6 +174,7 @@ private fun KolomAngka(
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         suffix = akhiran?.let { a -> @Composable { Text(a) } },
+        textStyle = gaya ?: MaterialTheme.typography.bodyLarge,
         modifier = modifier,
     )
 }
@@ -185,222 +192,253 @@ private fun BarisNilai(label: String, nilai: String, tebal: Boolean = false, war
     }
 }
 
-private fun warnaLaba(d: Double) = if (d < 0) Merah else Hijau
+/** Kolom variabel yang langsung tersimpan saat diketik. */
+@Composable
+private fun Var(vm: HppViewModel, kunci: String, label: String, akhiran: String? = null) {
+    KolomAngka(label, vm.nilai(kunci), { vm.ubah(kunci, it) }, akhiran = akhiran)
+}
 
 // ---------- Layar Hitung ----------
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LayarHitung(vm: HppViewModel) {
     val ctx = LocalContext.current
-    val hasil = Kalkulator.hitung(vm.input())
+    val r = vm.resep()
+    val h = vm.hasil()
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (vm.idEdit != null) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                Text("Sedang membuka batch ${fmtTanggal(vm.tanggalEdit)}", Modifier.padding(12.dp).fillMaxWidth())
-            }
-        }
-
-        Bagian("1. Info batch") {
-            KolomTeks("Catatan (supplier, kondisi bawang, dll)", vm.catatan, { vm.catatan = it })
-        }
-
-        Bagian("2. Bahan baku") {
-            vm.bahan.forEach { b -> BarisBahan(b) { vm.bahan.remove(b) } }
-            OutlinedButton(onClick = { vm.bahan.add(BahanForm()) }) {
-                Icon(Icons.Default.Add, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Tambah bahan")
-            }
-            BarisNilai("Total bahan baku", Angka.rupiah(hasil.totalBahan), tebal = true)
-        }
-
-        Bagian("3. Rendemen (susut)") {
-            KolomAngka("Berat bawang mentah", vm.beratMentah, { vm.beratMentah = it }, akhiran = "kg")
-            KolomAngka("Berat bawang goreng matang", vm.beratMatang, { vm.beratMatang = it }, akhiran = "gram")
-            Text("Desimal pakai koma, contoh 2,5", style = MaterialTheme.typography.bodySmall)
-            BarisNilai("Rendemen", hasil.rendemenPersen?.let { Angka.desimal(it) + " %" } ?: "-", tebal = true)
-        }
-
-        Bagian("4. Gas, listrik & tenaga kerja (per batch)") {
-            KolomAngka("Gas", vm.gas, { vm.gas = it }, akhiran = "Rp")
-            KolomAngka("Listrik", vm.listrik, { vm.listrik = it }, akhiran = "Rp")
-            KolomAngka("Tenaga kerja (kupas, iris, goreng)", vm.tenaga, { vm.tenaga = it }, akhiran = "Rp")
-        }
-
-        Bagian("5. Ukuran kemasan & harga jual") {
-            vm.kemasan.forEach { k -> BarisKemasan(k) { vm.kemasan.remove(k) } }
-            OutlinedButton(onClick = { vm.kemasan.add(KemasanForm()) }) {
-                Icon(Icons.Default.Add, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Tambah ukuran")
-            }
-        }
-
-        KartuHasil(hasil)
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { toast(ctx, vm.simpanBatch(sebagaiBaru = false)) }, modifier = Modifier.weight(1f)) {
-                Text(if (vm.idEdit != null) "Update batch" else "Simpan batch")
-            }
-            OutlinedButton(onClick = { bagikan(ctx, vm, hasil) }, modifier = Modifier.weight(1f)) { Text("Bagikan") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (vm.idEdit != null) {
-                OutlinedButton(onClick = { toast(ctx, vm.simpanBatch(sebagaiBaru = true)) }, modifier = Modifier.weight(1f)) {
-                    Text("Simpan sbg baru")
-                }
-            }
-            OutlinedButton(onClick = { vm.formBaru(); toast(ctx, "Form baru siap") }, modifier = Modifier.weight(1f)) {
-                Text("Form baru")
-            }
-        }
-        Spacer(Modifier.padding(8.dp))
-    }
-}
-
-@Composable
-private fun BarisBahan(b: BahanForm, hapus: () -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                KolomTeks("Nama bahan", b.nama, { b.nama = it }, Modifier.weight(1f))
-                IconButton(onClick = hapus) { Icon(Icons.Default.Delete, contentDescription = "Hapus bahan") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                KolomAngka("Jumlah", b.jumlah, { b.jumlah = it }, Modifier.weight(1f))
-                KolomTeks("Satuan", b.satuan, { b.satuan = it }, Modifier.weight(1f))
-            }
-            KolomAngka("Harga per satuan", b.harga, { b.harga = it }, akhiran = "Rp")
-            Text("Subtotal: ${Angka.rupiah(b.keBahan().total)}", style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-private fun BarisKemasan(k: KemasanForm, hapus: () -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                KolomTeks("Nama", k.nama, { k.nama = it }, Modifier.weight(1f))
-                KolomAngka("Isi", k.gram, { k.gram = it }, Modifier.weight(1f), akhiran = "g")
-                IconButton(onClick = hapus) { Icon(Icons.Default.Delete, contentDescription = "Hapus ukuran") }
-            }
-            KolomAngka("Biaya kemasan + label + stiker per pack", k.biaya, { k.biaya = it }, akhiran = "Rp")
-            KolomAngka("Harga jual di Shopee", k.shopee, { k.shopee = it }, akhiran = "Rp")
-            KolomAngka("Harga pasar offline", k.offline, { k.offline = it }, akhiran = "Rp")
-        }
-    }
-}
-
-@Composable
-private fun KartuHasil(h: HasilBatch) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-        Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("HASIL HPP", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Coklat)
-            BarisNilai("Bahan baku", Angka.rupiah(h.totalBahan))
-            BarisNilai("Gas & listrik", Angka.rupiah(h.biayaEnergi))
-            BarisNilai("Tenaga kerja", Angka.rupiah(h.biayaTenaga))
-            BarisNilai("Total biaya produksi", Angka.rupiah(h.biayaProduksi), tebal = true)
-            BarisNilai("Rendemen", h.rendemenPersen?.let { Angka.desimal(it) + " %" } ?: "-")
-            BarisNilai("HPP per gram", h.hppPerGram?.let { Angka.rupiah(it) } ?: "-", tebal = true)
-            BarisNilai("HPP per kg (tanpa kemasan)", h.hppPerKg?.let { Angka.rupiah(it) } ?: "-", tebal = true)
-            if (h.hppPerGram == null) {
-                Text("Isi berat bawang goreng matang untuk melihat HPP per kemasan.", style = MaterialTheme.typography.bodySmall)
-            }
-            h.kemasan.forEach { k ->
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                Text("${k.nama} (${Angka.desimal(k.gram, "#,##0.#")} g) · cukup ±${k.jumlahPack} pack",
-                    fontWeight = FontWeight.Bold)
-                BarisNilai("HPP isi", Angka.rupiah(k.hppIsi))
-                BarisNilai("Biaya kemasan", Angka.rupiah(k.biayaKemasan))
-                BarisNilai("HPP per pack", Angka.rupiah(k.hppTotal), tebal = true)
-                val s = k.shopee
-                if (s != null) {
-                    BarisNilai("Shopee: harga jual", Angka.rupiah(s.harga))
-                    BarisNilai("Shopee: potongan", "- " + Angka.rupiah(s.potongan))
-                    BarisNilai("Shopee: diterima", Angka.rupiah(s.bersih))
-                    BarisNilai("Shopee: laba/pack", Angka.rupiah(s.laba) + " (" + Angka.desimal(s.marginPersen) + "%)",
-                        tebal = true, warna = warnaLaba(s.laba))
-                } else {
-                    Text("Harga Shopee belum diisi", style = MaterialTheme.typography.bodySmall)
-                }
-                k.hargaMinShopee?.let { BarisNilai("Harga minimal Shopee (impas)", Angka.rupiah(it)) }
-                val o = k.offline
-                if (o != null) {
-                    BarisNilai("Offline: harga pasar", Angka.rupiah(o.harga))
-                    BarisNilai("Offline: laba/pack", Angka.rupiah(o.laba) + " (" + Angka.desimal(o.marginPersen) + "%)",
-                        tebal = true, warna = warnaLaba(o.laba))
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Berapa kg bawang kupas yang digoreng?", fontWeight = FontWeight.Bold, color = Coklat)
+                KolomAngka("Bawang kupas", vm.kgKupas, { vm.ubahKg(it) }, akhiran = "kg",
+                    gaya = MaterialTheme.typography.headlineMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("5", "10", "20", "50").forEach { k ->
+                        AssistChip(onClick = { vm.ubahKg(k) }, label = { Text("$k kg") })
+                    }
                 }
             }
         }
+
+        if (h.kgKupas <= 0) {
+            Text("Ketik jumlah bawang kupas, hasil HPP langsung muncul.")
+        } else {
+            Bagian("Hasil gorengan") {
+                Text("${angka(h.hasilGorengKg)} kg bawang goreng",
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                h.rendemenPersen?.let { Text("Rendemen ${angka(it)}% (dari variabel resep)", style = MaterialTheme.typography.bodySmall) }
+            }
+
+            Bagian("Kebutuhan & biaya produksi") {
+                h.rincian.forEach { b ->
+                    val qty = if (b.satuan == "x") "" else "${angka(b.jumlah)} ${b.satuan}"
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(b.nama, Modifier.weight(1.2f))
+                        Text(qty, Modifier.weight(0.9f))
+                        Text(Angka.rupiah(b.biaya), Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    }
+                }
+                HorizontalDivider()
+                BarisNilai("Total biaya produksi", Angka.rupiah(h.totalBiaya), tebal = true)
+                h.hppPerKg?.let {
+                    BarisNilai("HPP per kg bawang goreng", Angka.rupiah(it), tebal = true, warna = Coklat)
+                    BarisNilai("HPP per 100 gram", Angka.rupiah(it / 10.0))
+                }
+            }
+
+            Bagian("Harga jual per kemasan (margin ${angka(r.marginPersen)}% dari HPP)") {
+                if (h.kemasan.isEmpty()) Text("Belum ada kemasan. Tambahkan di tab Variabel.")
+                h.kemasan.forEachIndexed { i, k ->
+                    if (i > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    Text("${k.nama} · isi ${angka(k.isiGram)} g", fontWeight = FontWeight.Bold, color = Coklat)
+                    BarisNilai("HPP isi", Angka.rupiah(k.hppIsi))
+                    BarisNilai("Kemasan + label", Angka.rupiah(k.biayaKemasan))
+                    BarisNilai("HPP per pcs", Angka.rupiah(k.hppPcs), tebal = true)
+                    BarisNilai("HARGA JUAL", Angka.rupiah(k.hargaJual), tebal = true, warna = Hijau)
+                    BarisNilai("Laba per pcs", Angka.rupiah(k.labaPcs) +
+                        if (k.hppPcs > 0) " (${angka(k.labaPcs / k.hppPcs * 100)}%)" else "")
+                    BarisNilai("Kalau semua dikemas ${k.nama}", "${k.jumlahPcs} pcs · laba ${Angka.rupiah(k.totalLaba)}")
+                    k.hargaShopee?.let { BarisNilai("Harga jual di Shopee", Angka.rupiah(it), tebal = true) }
+                    if (k.hargaPasarOffline > 0) {
+                        val selisih = k.hargaPasarOffline - k.hargaJual
+                        BarisNilai("Harga pasar offline", Angka.rupiah(k.hargaPasarOffline))
+                        Text(
+                            if (selisih >= 0) "Harga pasar lebih tinggi ${Angka.rupiah(selisih)} → masih bisa naik"
+                            else "Harga pasar lebih rendah ${Angka.rupiah(-selisih)} → cek ulang biaya",
+                            color = if (selisih >= 0) Hijau else Merah,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (r.pembulatan > 0) {
+                    Text("Harga jual dibulatkan ke atas per ${Angka.rupiah(r.pembulatan)}, jadi margin ≥ ${angka(r.marginPersen)}%.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            KolomTeks("Catatan batch (opsional)", vm.catatan, { vm.catatan = it })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { toast(ctx, vm.simpanBatch()) }, modifier = Modifier.weight(1f)) { Text("Simpan batch") }
+                OutlinedButton(onClick = { bagikan(ctx, ringkasan(r, h)) }, modifier = Modifier.weight(1f)) { Text("Bagikan") }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }
 
-private fun ringkasan(vm: HppViewModel, h: HasilBatch): String = buildString {
+private fun ringkasan(r: Resep, h: HasilProduksi): String = buildString {
     appendLine("*HPP Bawang Goreng Suliarti*")
-    appendLine(fmtTanggal(if (vm.idEdit != null) vm.tanggalEdit else System.currentTimeMillis()))
-    if (vm.catatan.isNotBlank()) appendLine("Catatan: ${vm.catatan.trim()}")
+    appendLine(fmtTanggal(System.currentTimeMillis()))
     appendLine()
-    appendLine("Bahan baku: ${Angka.rupiah(h.totalBahan)}")
-    appendLine("Gas & listrik: ${Angka.rupiah(h.biayaEnergi)}")
-    appendLine("Tenaga kerja: ${Angka.rupiah(h.biayaTenaga)}")
-    appendLine("Total produksi: ${Angka.rupiah(h.biayaProduksi)}")
-    h.rendemenPersen?.let { appendLine("Rendemen: ${Angka.desimal(it)}%") }
-    h.hppPerKg?.let { appendLine("HPP per kg: ${Angka.rupiah(it)}") }
-    h.kemasan.forEach { k ->
+    appendLine("Bawang kupas: ${angka(h.kgKupas)} kg → hasil ${angka(h.hasilGorengKg)} kg")
+    h.rincian.forEach {
+        val qty = if (it.satuan == "x") "" else " (${angka(it.jumlah)} ${it.satuan})"
+        appendLine("• ${it.nama}$qty: ${Angka.rupiah(it.biaya)}")
+    }
+    appendLine("Total biaya: ${Angka.rupiah(h.totalBiaya)}")
+    h.hppPerKg?.let { appendLine("HPP/kg: ${Angka.rupiah(it)}") }
+    appendLine()
+    appendLine("Harga jual (margin ${angka(r.marginPersen)}% dari HPP):")
+    h.kemasan.forEach {
+        append("• ${it.nama} ${angka(it.isiGram)} g: HPP ${Angka.rupiah(it.hppPcs)} → jual ${Angka.rupiah(it.hargaJual)}")
+        it.hargaShopee?.let { s -> append(" | Shopee ${Angka.rupiah(s)}") }
         appendLine()
-        appendLine("• ${k.nama}: HPP ${Angka.rupiah(k.hppTotal)}/pack")
-        k.shopee?.let { appendLine("  Shopee ${Angka.rupiah(it.harga)} → laba ${Angka.rupiah(it.laba)}") }
-        k.hargaMinShopee?.let { appendLine("  Harga min. Shopee ${Angka.rupiah(it)}") }
-        k.offline?.let { appendLine("  Offline ${Angka.rupiah(it.harga)} → laba ${Angka.rupiah(it.laba)}") }
     }
 }
 
-private fun bagikan(ctx: Context, vm: HppViewModel, h: HasilBatch) {
+private fun bagikan(ctx: Context, teks: String) {
     val kirim = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, ringkasan(vm, h))
+        putExtra(Intent.EXTRA_TEXT, teks)
     }
     ctx.startActivity(Intent.createChooser(kirim, "Bagikan HPP"))
 }
 
+// ---------- Layar Variabel ----------
+@Composable
+fun LayarVariabel(vm: HppViewModel) {
+    val ctx = LocalContext.current
+    var konfirmasiReset by remember { mutableStateOf(false) }
+    val basis = vm.nilai(HppViewModel.BASIS).ifBlank { "?" }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Semua isian tersimpan otomatis. Desimal pakai koma (1,7).", style = MaterialTheme.typography.bodySmall)
+
+        Bagian("Resep produksi") {
+            Var(vm, HppViewModel.BASIS, "Patokan bawang kupas", "kg")
+            Text("Kebutuhan untuk setiap $basis kg bawang kupas:", style = MaterialTheme.typography.bodySmall)
+            Var(vm, HppViewModel.MINYAK, "Minyak goreng", "liter")
+            Var(vm, HppViewModel.GAS, "Gas", "kg")
+            KolomTeks("Nama bahan tambahan", vm.nilai(HppViewModel.TAMBAHAN_NAMA), { vm.ubah(HppViewModel.TAMBAHAN_NAMA, it) })
+            Var(vm, HppViewModel.TAMBAHAN_GRAM, "Jumlah bahan tambahan", "gram")
+            Var(vm, HppViewModel.LISTRIK, "Listrik", "Rp")
+            Var(vm, HppViewModel.UPAH, "Upah tenaga kerja", "Rp")
+            Var(vm, HppViewModel.HASIL, "Hasil bawang goreng", "kg")
+        }
+
+        Bagian("Harga beli bahan") {
+            Var(vm, HppViewModel.H_BAWANG, "Bawang kupas per kg", "Rp")
+            Var(vm, HppViewModel.H_MINYAK, "Minyak goreng per liter", "Rp")
+            Var(vm, HppViewModel.H_GAS, "Gas per kg (harga tabung ÷ isi kg)", "Rp")
+            Var(vm, HppViewModel.H_TAMBAHAN, "${vm.nilai(HppViewModel.TAMBAHAN_NAMA).ifBlank { "Bahan tambahan" }} per kg", "Rp")
+        }
+
+        Bagian("Kemasan") {
+            vm.kemasan.forEach { k ->
+                OutlinedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            KolomTeks("Nama kemasan", k.nama, { k.nama = it; vm.simpan() }, Modifier.weight(1f))
+                            IconButton(onClick = { vm.hapusKemasan(k) }) { Icon(Icons.Default.Delete, contentDescription = "Hapus kemasan") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            KolomAngka("Isi", k.isi, { k.isi = it; vm.simpan() }, Modifier.weight(1f), akhiran = "g")
+                            KolomAngka("Harga wadah", k.harga, { k.harga = it; vm.simpan() }, Modifier.weight(1.2f), akhiran = "Rp")
+                        }
+                        KolomAngka("Harga pasar offline (opsional, pembanding)", k.offline, { k.offline = it; vm.simpan() }, akhiran = "Rp")
+                    }
+                }
+            }
+            OutlinedButton(onClick = { vm.tambahKemasan() }) {
+                Icon(Icons.Default.Add, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Tambah kemasan")
+            }
+            Var(vm, HppViewModel.LABEL, "Label/stiker per pcs (semua kemasan)", "Rp")
+        }
+
+        Bagian("Margin & harga jual") {
+            Var(vm, HppViewModel.MARGIN, "Margin dari HPP", "%")
+            Var(vm, HppViewModel.BULAT, "Bulatkan harga ke atas per (0 = tidak)", "Rp")
+        }
+
+        Bagian("Shopee (opsional)") {
+            Text("Isi kalau mau harga Shopee yang tetap untung sesuai margin setelah dipotong Shopee. " +
+                "Cek tarif terbaru di Seller Centre. Biarkan 0 kalau tidak dipakai.",
+                style = MaterialTheme.typography.bodySmall)
+            Var(vm, HppViewModel.SHOPEE_PERSEN, "Total potongan Shopee", "%")
+            Var(vm, HppViewModel.SHOPEE_PESANAN, "Biaya tetap per pesanan", "Rp")
+        }
+
+        OutlinedButton(onClick = { konfirmasiReset = true }) { Text("Kembalikan ke angka awal") }
+        Text("Versi 2.0.0", style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(12.dp))
+    }
+
+    if (konfirmasiReset) {
+        AlertDialog(
+            onDismissRequest = { konfirmasiReset = false },
+            title = { Text("Kembalikan ke angka awal?") },
+            text = { Text("Semua variabel, harga, dan kemasan kembali ke angka awal. Riwayat tidak terhapus.") },
+            confirmButton = {
+                TextButton(onClick = { vm.isiDefault(); konfirmasiReset = false; toast(ctx, "Variabel dikembalikan") }) {
+                    Text("Ya, kembalikan", color = Merah)
+                }
+            },
+            dismissButton = { TextButton(onClick = { konfirmasiReset = false }) { Text("Batal") } },
+        )
+    }
+}
+
 // ---------- Layar Riwayat ----------
 @Composable
-fun LayarRiwayat(vm: HppViewModel, keHitung: () -> Unit) {
-    var akanDihapus by remember { mutableStateOf<BatchTersimpan?>(null) }
-    val urut = vm.riwayat.sortedByDescending { it.tanggal }
+fun LayarRiwayat(vm: HppViewModel) {
+    var akanDihapus by remember { mutableStateOf<CatatanBatch?>(null) }
+    val urut = vm.riwayat.sortedByDescending { it.id }
 
     if (urut.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text("Belum ada batch tersimpan.\nHitung di tab Hitung, lalu tekan Simpan batch.")
+            Text("Belum ada batch tersimpan.\nDi tab Hitung, tekan Simpan batch setiap selesai produksi.")
         }
     } else {
-        LazyColumn(
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(urut, key = { _, b -> b.id }) { idx, b ->
-                val h = Kalkulator.hitung(b.input)
-                val sebelumnya = urut.getOrNull(idx + 1)?.let { Kalkulator.hitung(it.input).hppPerGram }
+                val sebelumnya = urut.getOrNull(idx + 1)?.hppPerKg
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(fmtTanggal(b.tanggal), fontWeight = FontWeight.Bold, color = Coklat)
-                        if (b.catatan.isNotBlank()) Text(b.catatan, style = MaterialTheme.typography.bodySmall)
-                        BarisNilai("Total produksi", Angka.rupiah(h.biayaProduksi))
-                        BarisNilai("Rendemen", h.rendemenPersen?.let { Angka.desimal(it) + " %" } ?: "-")
-                        BarisNilai("HPP per kg", h.hppPerKg?.let { Angka.rupiah(it) } ?: "-", tebal = true)
-                        val kini = h.hppPerGram
-                        if (kini != null && sebelumnya != null && sebelumnya > 0) {
-                            val ubah = (kini - sebelumnya) / sebelumnya * 100.0
-                            val teks = when {
-                                ubah > 0.05 -> "▲ naik ${Angka.desimal(ubah)}% dari batch sebelumnya"
-                                ubah < -0.05 -> "▼ turun ${Angka.desimal(-ubah)}% dari batch sebelumnya"
-                                else -> "= sama dengan batch sebelumnya"
-                            }
-                            Text(teks, color = if (ubah > 0.05) Merah else Hijau, style = MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(fmtTanggal(b.id), Modifier.weight(1f), fontWeight = FontWeight.Bold, color = Coklat)
+                            IconButton(onClick = { akanDihapus = b }) { Icon(Icons.Default.Delete, contentDescription = "Hapus") }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { vm.buka(b); keHitung() }) { Text("Buka") }
-                            OutlinedButton(onClick = { akanDihapus = b }) { Text("Hapus") }
+                        if (b.catatan.isNotBlank()) Text(b.catatan, style = MaterialTheme.typography.bodySmall)
+                        BarisNilai("Bawang kupas → hasil", "${angka(b.kgKupas)} kg → ${angka(b.hasilKg)} kg")
+                        BarisNilai("Total biaya", Angka.rupiah(b.totalBiaya))
+                        BarisNilai("HPP per kg", Angka.rupiah(b.hppPerKg), tebal = true)
+                        if (sebelumnya != null && sebelumnya > 0) {
+                            val ubah = (b.hppPerKg - sebelumnya) / sebelumnya * 100.0
+                            Text(
+                                when {
+                                    ubah > 0.05 -> "▲ naik ${angka(ubah)}% dari batch sebelumnya"
+                                    ubah < -0.05 -> "▼ turun ${angka(-ubah)}% dari batch sebelumnya"
+                                    else -> "= sama dengan batch sebelumnya"
+                                },
+                                color = if (ubah > 0.05) Merah else Hijau,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                     }
                 }
@@ -412,50 +450,9 @@ fun LayarRiwayat(vm: HppViewModel, keHitung: () -> Unit) {
         AlertDialog(
             onDismissRequest = { akanDihapus = null },
             title = { Text("Hapus batch?") },
-            text = { Text("Batch ${fmtTanggal(b.tanggal)} akan dihapus permanen.") },
-            confirmButton = { TextButton(onClick = { vm.hapus(b); akanDihapus = null }) { Text("Hapus", color = Merah) } },
+            text = { Text("Batch ${fmtTanggal(b.id)} akan dihapus permanen.") },
+            confirmButton = { TextButton(onClick = { vm.hapusBatch(b); akanDihapus = null }) { Text("Hapus", color = Merah) } },
             dismissButton = { TextButton(onClick = { akanDihapus = null }) { Text("Batal") } },
         )
-    }
-}
-
-// ---------- Layar Pengaturan ----------
-@Composable
-fun LayarPengaturan(vm: HppViewModel) {
-    val ctx = LocalContext.current
-    var admin by remember { mutableStateOf(Angka.untukEdit(vm.tarif.adminPersen)) }
-    var layanan by remember { mutableStateOf(Angka.untukEdit(vm.tarif.layananPersen)) }
-    var perPesanan by remember { mutableStateOf(Angka.untukEdit(vm.tarif.biayaPerPesanan)) }
-
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Bagian("Potongan Shopee") {
-            Text(
-                "Tarif Shopee sering berubah dan beda per kategori/program (Gratis Ongkir XTRA, Promo XTRA, dll). " +
-                    "Cek angka terbaru di Shopee Seller Centre → Keuangan / Rincian biaya pesanan, lalu isi di sini.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            KolomAngka("Biaya administrasi", admin, { admin = it }, akhiran = "%")
-            KolomAngka("Biaya layanan / program", layanan, { layanan = it }, akhiran = "%")
-            KolomAngka("Biaya tetap per pesanan", perPesanan, { perPesanan = it }, akhiran = "Rp")
-            Button(onClick = {
-                vm.ubahTarif(TarifShopee(Angka.parse(admin), Angka.parse(layanan), Angka.parse(perPesanan)))
-                toast(ctx, "Tarif Shopee disimpan")
-            }) { Text("Simpan tarif") }
-        }
-        Bagian("Cara pakai singkat") {
-            Text(
-                "1. Tab Hitung: isi bahan, berat mentah & matang, gas/listrik/tenaga, ukuran kemasan & harga.\n" +
-                    "2. Hasil HPP muncul otomatis di bawah.\n" +
-                    "3. Tekan Simpan batch tiap selesai produksi.\n" +
-                    "4. Tab Riwayat: lihat HPP naik/turun per batch, buka atau hapus.\n" +
-                    "5. Form baru otomatis menyalin harga bahan & kemasan dari batch terakhir.\n\n" +
-                    "Data tersimpan di HP ini saja (offline). Menghapus aplikasi = data ikut terhapus.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        Text("Versi 1.0.0", style = MaterialTheme.typography.bodySmall)
     }
 }

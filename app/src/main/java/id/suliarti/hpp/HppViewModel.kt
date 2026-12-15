@@ -3,133 +3,135 @@ package id.suliarti.hpp
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 
-class BahanForm(nama: String = "", jumlah: String = "", satuan: String = "", harga: String = "") {
+class KemasanForm(nama: String, isi: String, harga: String, offline: String) {
     var nama by mutableStateOf(nama)
-    var jumlah by mutableStateOf(jumlah)
-    var satuan by mutableStateOf(satuan)
+    var isi by mutableStateOf(isi)
     var harga by mutableStateOf(harga)
-    fun keBahan() = Bahan(nama.trim(), Angka.parse(jumlah), satuan.trim(), Angka.parse(harga))
-}
-
-class KemasanForm(
-    nama: String = "", gram: String = "", biaya: String = "", shopee: String = "", offline: String = "",
-) {
-    var nama by mutableStateOf(nama)
-    var gram by mutableStateOf(gram)
-    var biaya by mutableStateOf(biaya)
-    var shopee by mutableStateOf(shopee)
     var offline by mutableStateOf(offline)
-    fun keKemasan() = Kemasan(
-        nama.trim(), Angka.parse(gram), Angka.parse(biaya), Angka.parse(shopee), Angka.parse(offline),
-    )
+    fun keKemasan() = KemasanResep(nama.trim(), Angka.parse(isi), Angka.parse(harga), Angka.parse(offline))
 }
 
 class HppViewModel(app: Application) : AndroidViewModel(app) {
     private val penyimpanan = Penyimpanan(app)
 
-    val riwayat = mutableStateListOf<BatchTersimpan>().apply { addAll(penyimpanan.muatBatch()) }
-    var tarif by mutableStateOf(penyimpanan.muatTarif())
-        private set
-
-    val bahan = mutableStateListOf<BahanForm>()
+    /** Isian variabel (teks apa adanya seperti diketik). */
+    val isian = mutableStateMapOf<String, String>()
     val kemasan = mutableStateListOf<KemasanForm>()
+    val riwayat = mutableStateListOf<CatatanBatch>().apply { addAll(penyimpanan.muatRiwayat()) }
+
+    var kgKupas by mutableStateOf(penyimpanan.muatKg())
+        private set
     var catatan by mutableStateOf("")
-    var beratMentah by mutableStateOf("")
-    var beratMatang by mutableStateOf("")
-    var gas by mutableStateOf("")
-    var listrik by mutableStateOf("")
-    var tenaga by mutableStateOf("")
-    var idEdit by mutableStateOf<Long?>(null)
-        private set
-    var tanggalEdit by mutableStateOf(0L)
-        private set
 
-    init { formBaru() }
+    init {
+        val tersimpan = penyimpanan.muatResepTeks()
+        if (tersimpan == null) isiDefault() else muatDariTeks(tersimpan)
+    }
 
-    /** Form baru. Harga bahan & kemasan disalin dari batch terakhir supaya tidak ketik ulang. */
-    fun formBaru() {
-        val terakhir = riwayat.maxByOrNull { it.tanggal }?.input
-        bahan.clear()
+    fun ubahKg(v: String) { kgKupas = v; penyimpanan.simpanKg(v) }
+
+    fun nilai(kunci: String): String = isian[kunci] ?: ""
+    fun ubah(kunci: String, v: String) { isian[kunci] = v; simpan() }
+
+    fun resep(): Resep {
+        fun n(k: String) = Angka.parse(nilai(k))
+        return Resep(
+            basisKg = n(BASIS), minyakLiter = n(MINYAK), gasKg = n(GAS),
+            tambahanNama = nilai(TAMBAHAN_NAMA), tambahanGram = n(TAMBAHAN_GRAM),
+            listrikRp = n(LISTRIK), upahRp = n(UPAH), hasilGorengKg = n(HASIL),
+            hargaBawangKg = n(H_BAWANG), hargaMinyakLiter = n(H_MINYAK), hargaGasKg = n(H_GAS),
+            hargaTambahanKg = n(H_TAMBAHAN), labelPerPcs = n(LABEL), marginPersen = n(MARGIN),
+            pembulatan = n(BULAT), shopeePotonganPersen = n(SHOPEE_PERSEN), shopeePerPesanan = n(SHOPEE_PESANAN),
+            kemasan = kemasan.map { it.keKemasan() },
+        )
+    }
+
+    fun hasil(): HasilProduksi = Kalkulator.hitung(Angka.parse(kgKupas), resep())
+
+    fun tambahKemasan() { kemasan.add(KemasanForm("Kemasan baru", "", "", "")); simpan() }
+    fun hapusKemasan(k: KemasanForm) { kemasan.remove(k); simpan() }
+
+    fun isiDefault() {
+        val d = Resep()
+        isian.clear()
+        isian.putAll(mapOf(
+            BASIS to d.basisKg, MINYAK to d.minyakLiter, GAS to d.gasKg, TAMBAHAN_GRAM to d.tambahanGram,
+            LISTRIK to d.listrikRp, UPAH to d.upahRp, HASIL to d.hasilGorengKg,
+            H_BAWANG to d.hargaBawangKg, H_MINYAK to d.hargaMinyakLiter, H_GAS to d.hargaGasKg,
+            H_TAMBAHAN to d.hargaTambahanKg, LABEL to d.labelPerPcs, MARGIN to d.marginPersen,
+            BULAT to d.pembulatan, SHOPEE_PERSEN to d.shopeePotonganPersen, SHOPEE_PESANAN to d.shopeePerPesanan,
+        ).mapValues { Angka.untukEdit(it.value) })
+        isian[TAMBAHAN_NAMA] = d.tambahanNama
         kemasan.clear()
-        if (terakhir != null) {
-            terakhir.bahan.forEach { bahan.add(BahanForm(it.nama, "", it.satuan, Angka.untukEdit(it.hargaSatuan))) }
-            terakhir.kemasan.forEach {
-                kemasan.add(KemasanForm(it.nama, Angka.untukEdit(it.gram), Angka.untukEdit(it.biayaKemasan),
-                    Angka.untukEdit(it.hargaShopee), Angka.untukEdit(it.hargaOffline)))
+        d.kemasan.forEach {
+            kemasan.add(KemasanForm(it.nama, Angka.untukEdit(it.isiGram), Angka.untukEdit(it.hargaKemasan), ""))
+        }
+        simpan()
+    }
+
+    /** Dipanggil setiap ada perubahan isian supaya langsung tersimpan. */
+    fun simpan() {
+        val data = HashMap<String, String>(isian)
+        data["kemasan_jumlah"] = kemasan.size.toString()
+        kemasan.forEachIndexed { i, k ->
+            data["k${i}_nama"] = k.nama; data["k${i}_isi"] = k.isi
+            data["k${i}_harga"] = k.harga; data["k${i}_offline"] = k.offline
+        }
+        penyimpanan.simpanResepTeks(data)
+    }
+
+    private fun muatDariTeks(t: Map<String, String>) {
+        isiDefault() // pastikan semua kunci ada, lalu timpa dengan yang tersimpan
+        val polaKemasan = Regex("^k\\d+_")
+        t.filterKeys { !polaKemasan.containsMatchIn(it) && it != "kemasan_jumlah" }
+            .forEach { (k, v) -> isian[k] = v }
+        val n = t["kemasan_jumlah"]?.toIntOrNull()
+        if (n != null) {
+            kemasan.clear()
+            for (i in 0 until n) {
+                kemasan.add(KemasanForm(t["k${i}_nama"] ?: "", t["k${i}_isi"] ?: "",
+                    t["k${i}_harga"] ?: "", t["k${i}_offline"] ?: ""))
             }
         }
-        if (bahan.isEmpty()) {
-            bahan.addAll(listOf(
-                BahanForm("Bawang merah", "", "kg"),
-                BahanForm("Minyak goreng", "", "liter"),
-                BahanForm("Garam", "", "kg"),
-            ))
-        }
-        if (kemasan.isEmpty()) {
-            kemasan.addAll(listOf(KemasanForm("100 g", "100"), KemasanForm("250 g", "250"), KemasanForm("500 g", "500")))
-        }
-        catatan = ""; beratMentah = ""; beratMatang = ""; gas = ""; listrik = ""; tenaga = ""
-        idEdit = null; tanggalEdit = 0L
+        simpan()
     }
 
-    fun input() = InputBatch(
-        bahan = bahan.map { it.keBahan() }.filter { it.nama.isNotEmpty() || it.total != 0.0 },
-        beratMentahKg = Angka.parse(beratMentah),
-        beratMatangGram = Angka.parse(beratMatang),
-        biayaGas = Angka.parse(gas),
-        biayaListrik = Angka.parse(listrik),
-        biayaTenaga = Angka.parse(tenaga),
-        kemasan = kemasan.map { it.keKemasan() }.filter { it.gram > 0 },
-        tarif = tarif,
-    )
-
-    /** Mengembalikan pesan untuk ditampilkan ke pengguna. */
-    fun simpanBatch(sebagaiBaru: Boolean): String {
-        val inp = input()
-        if (inp.beratMatangGram <= 0) return "Isi dulu berat bawang goreng matang (gram)"
-        val lama = idEdit
-        val perbarui = !sebagaiBaru && lama != null
-        val sekarang = System.currentTimeMillis()
-        val id = if (perbarui) lama!! else sekarang
-        val tgl = if (perbarui) tanggalEdit else sekarang
-        val rec = BatchTersimpan(id, tgl, catatan.trim(), inp)
-        val idx = riwayat.indexOfFirst { it.id == id }
-        if (idx >= 0) riwayat[idx] = rec else riwayat.add(rec)
-        penyimpanan.simpanBatch(riwayat.toList())
-        idEdit = id; tanggalEdit = tgl
-        return if (idx >= 0) "Batch diperbarui" else "Batch tersimpan"
+    fun simpanBatch(): String {
+        val h = hasil()
+        val hpp = h.hppPerKg ?: return "Isi jumlah bawang kupas dulu"
+        riwayat.add(CatatanBatch(System.currentTimeMillis(), catatan.trim(), h.kgKupas, h.hasilGorengKg, h.totalBiaya, hpp))
+        penyimpanan.simpanRiwayat(riwayat.toList())
+        catatan = ""
+        return "Batch tersimpan di Riwayat"
     }
 
-    fun buka(b: BatchTersimpan) {
-        val i = b.input
-        bahan.clear()
-        i.bahan.forEach { bahan.add(BahanForm(it.nama, Angka.untukEdit(it.jumlah), it.satuan, Angka.untukEdit(it.hargaSatuan))) }
-        kemasan.clear()
-        i.kemasan.forEach {
-            kemasan.add(KemasanForm(it.nama, Angka.untukEdit(it.gram), Angka.untukEdit(it.biayaKemasan),
-                Angka.untukEdit(it.hargaShopee), Angka.untukEdit(it.hargaOffline)))
-        }
-        catatan = b.catatan
-        beratMentah = Angka.untukEdit(i.beratMentahKg)
-        beratMatang = Angka.untukEdit(i.beratMatangGram)
-        gas = Angka.untukEdit(i.biayaGas)
-        listrik = Angka.untukEdit(i.biayaListrik)
-        tenaga = Angka.untukEdit(i.biayaTenaga)
-        idEdit = b.id; tanggalEdit = b.tanggal
-    }
-
-    fun hapus(b: BatchTersimpan) {
+    fun hapusBatch(b: CatatanBatch) {
         riwayat.removeAll { it.id == b.id }
-        penyimpanan.simpanBatch(riwayat.toList())
-        if (idEdit == b.id) { idEdit = null; tanggalEdit = 0L }
+        penyimpanan.simpanRiwayat(riwayat.toList())
     }
 
-    fun ubahTarif(t: TarifShopee) {
-        tarif = t
-        penyimpanan.simpanTarif(t)
+    companion object {
+        const val BASIS = "basis"
+        const val MINYAK = "minyak"
+        const val GAS = "gas"
+        const val TAMBAHAN_NAMA = "tambahan_nama"
+        const val TAMBAHAN_GRAM = "tambahan_gram"
+        const val LISTRIK = "listrik"
+        const val UPAH = "upah"
+        const val HASIL = "hasil"
+        const val H_BAWANG = "h_bawang"
+        const val H_MINYAK = "h_minyak"
+        const val H_GAS = "h_gas"
+        const val H_TAMBAHAN = "h_tambahan"
+        const val LABEL = "label"
+        const val MARGIN = "margin"
+        const val BULAT = "bulat"
+        const val SHOPEE_PERSEN = "shopee_persen"
+        const val SHOPEE_PESANAN = "shopee_pesanan"
     }
 }
